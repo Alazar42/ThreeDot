@@ -138,7 +138,7 @@ export class InputManager {
   private _pointerDeltaY = 0;
 
   /** Gamepad state */
-  private gamepadButtons: Map<number, boolean> = new Map();
+  private gamepadButtons: Map<number, number> = new Map();
   private gamepadAxes: Map<number, number> = new Map();
   private gamepadButtonsJustPressed: Set<number> = new Set();
   private gamepadButtonsJustReleased: Set<number> = new Set();
@@ -391,29 +391,35 @@ export class InputManager {
    */
   pollGamepads(): void {
     const gamepads = navigator.getGamepads();
+    const pressedButtons = new Map<number, number>();
     for (const gp of gamepads) {
       if (!gp) continue;
 
-      // Buttons
+      // Button bindings share an index across all gamepads.
       for (let i = 0; i < gp.buttons.length; i++) {
-        const pressed = gp.buttons[i].pressed;
-        const wasPressed = this.gamepadButtons.get(i) ?? false;
-
-        if (pressed && !wasPressed) {
-          this.gamepadButtonsJustPressed.add(i);
-          this._emitGamepadInput('gamepad_button_down', i, gp.buttons[i].value);
-        } else if (!pressed && wasPressed) {
-          this.gamepadButtonsJustReleased.add(i);
-          this._emitGamepadInput('gamepad_button_up', i, 0);
+        const button = gp.buttons[i];
+        if (button?.pressed && !pressedButtons.has(i)) {
+          pressedButtons.set(i, button.value);
         }
-
-        this.gamepadButtons.set(i, pressed);
       }
 
       // Axes
       for (let i = 0; i < gp.axes.length; i++) {
         this.gamepadAxes.set(i, gp.axes[i]);
       }
+    }
+
+    const previous = this.gamepadButtons;
+    this.gamepadButtons = pressedButtons;
+    for (const [i, value] of pressedButtons) {
+      if (previous.has(i)) continue;
+      this.gamepadButtonsJustPressed.add(i);
+      this._emitGamepadInput('gamepad_button_down', i, value);
+    }
+    for (const i of previous.keys()) {
+      if (pressedButtons.has(i)) continue;
+      this.gamepadButtonsJustReleased.add(i);
+      this._emitGamepadInput('gamepad_button_up', i, 0);
     }
   }
 
@@ -426,7 +432,7 @@ export class InputManager {
       case 'mouse_button':
         return this.mouseButtonsPressed.has(binding.button);
       case 'gamepad_button':
-        return this.gamepadButtons.get(binding.buttonIndex) ?? false;
+        return this.gamepadButtons.has(binding.buttonIndex);
       case 'gamepad_axis': {
         const value = this.gamepadAxes.get(binding.axisIndex) ?? 0;
         const deadZone = binding.deadZone ?? 0.2;
@@ -467,10 +473,8 @@ export class InputManager {
         return this.keysPressed.has(binding.code) ? 1 : 0;
       case 'mouse_button':
         return this.mouseButtonsPressed.has(binding.button) ? 1 : 0;
-      case 'gamepad_button': {
-        const pressed = this.gamepadButtons.get(binding.buttonIndex) ?? false;
-        return pressed ? 1 : 0;
-      }
+      case 'gamepad_button':
+        return this.gamepadButtons.has(binding.buttonIndex) ? 1 : 0;
       case 'gamepad_axis': {
         const value = this.gamepadAxes.get(binding.axisIndex) ?? 0;
         const deadZone = binding.deadZone ?? 0.2;
@@ -676,7 +680,7 @@ export class InputManager {
   }
 
   private _onGamepadDisconnected(_e: Event): void {
-    this.gamepadButtons.clear();
+    // The next poll reconciles button holds across the remaining pads.
     this.gamepadAxes.clear();
   }
 
