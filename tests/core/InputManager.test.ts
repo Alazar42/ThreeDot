@@ -12,6 +12,7 @@ describe('InputManager System', () => {
 
   afterEach(() => {
     input.dispose();
+    vi.unstubAllGlobals();
   });
 
   it('manages action mappings and bindings', () => {
@@ -69,6 +70,50 @@ describe('InputManager System', () => {
     // End frame clears just-released
     input.endFrame();
     expect(input.isActionJustReleased('jump')).toBe(false);
+  });
+
+  it('keeps jump held until the last gamepad releases its button', () => {
+    input.initialize(targetElement);
+    input.addActionBinding('jump', { type: 'gamepad_button', buttonIndex: 0 });
+
+    const held = { buttons: [{ pressed: true, value: 1 }], axes: [] };
+    const idle = { buttons: [{ pressed: false, value: 0 }], axes: [] };
+    const getGamepads = vi.fn();
+    vi.stubGlobal('navigator', { getGamepads });
+    const poll = (...pads: (typeof held | null)[]) => {
+      input.endFrame();
+      getGamepads.mockReturnValue(pads);
+      input.pollGamepads();
+    };
+
+    const pressed = vi.fn();
+    const released = vi.fn();
+    input.actionPressed.connect(pressed);
+    input.actionReleased.connect(released);
+
+    poll(held, idle);
+    expect(input.isActionPressed('jump')).toBe(true);
+    expect(input.isActionJustPressed('jump')).toBe(true);
+    expect(input.isActionJustReleased('jump')).toBe(false);
+
+    poll(held, idle);
+    expect(input.isActionJustPressed('jump')).toBe(false);
+    expect(input.getActionStrength('jump')).toBe(1);
+
+    poll(held, held);
+    poll(idle, held);
+    window.dispatchEvent(new Event('gamepaddisconnected'));
+    poll(null, held);
+    expect(input.isActionPressed('jump')).toBe(true);
+    expect(pressed).toHaveBeenCalledTimes(1);
+    expect(released).not.toHaveBeenCalled();
+
+    poll();
+    expect(input.isActionPressed('jump')).toBe(false);
+    expect(input.isActionJustReleased('jump')).toBe(true);
+    poll();
+    expect(input.isActionJustReleased('jump')).toBe(false);
+    expect(released).toHaveBeenCalledTimes(1);
   });
 
   it('computes directional axis and vector', () => {
